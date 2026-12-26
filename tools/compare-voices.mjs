@@ -108,17 +108,25 @@ if(version==='synthesize'){
           s.phase=d.phase
         })
       })
+      await app.evaluate(() => { globalThis.__fixtureVeto = [] })
       await page.locator('#mic').click()
       await page.waitForTimeout(Math.ceil(samples.length/16)+5000)
       const s=await page.evaluate(()=>({...window.test,final:document.querySelector('.poster').dataset.theme}))
       const stop=expected==='stop'
+      const vetoes=await app.evaluate(()=>globalThis.__fixtureVeto)
+      const timeOrigin=await page.evaluate(()=>performance.timeOrigin)
+      const clean=t=>t.toLowerCase().replace(/[\s，。,.!！?？]/g,'')
+      const verifiedVeto=stop && vetoes.length===1 && clean(vetoes[0].text)===clean(text)
+        && s.initial==='sea' && !s.errors && !s.stops && !s.themes.length && s.final==='sea'
+      const vetoMs=verifiedVeto && s.endAt!=null ? Math.round(vetoes[0].at-timeOrigin-s.endAt) : null
       const ok=s.initial==='sea' && s.errors===0 && (stop
         ? s.stops===1 && !s.themes.length && s.final==='sea' && s.phase==='idle'
         : s.stops===0 && s.themes.length===1 && s.themes[0]===expected && s.final===expected && s.phase==='done')
       const delta=t=>s.endAt!=null && t!=null?Math.round(t-s.endAt):null
       const engine=await page.evaluate(()=>window.sky.call('boot','en').then(v=>v.speechPack))
       assert.equal(engine,'qwen3')
-      console.log('Practice replay',JSON.stringify({version,i,text,expected,ok,ready,change:delta(s.changeAt),completion:delta(s.doneAt??s.stopAt),...s}))
+      console.log('Practice replay',JSON.stringify({version,i,text,expected,ok,ready,vetoCount:vetoes.length,verifiedVeto,vetoMs,change:delta(s.changeAt),completion:delta(s.doneAt??s.stopAt),...s}))
+      assert.ok(stop ? verifiedVeto : ok && vetoes.length===0)
     }finally{await app.close()}
   }
 }

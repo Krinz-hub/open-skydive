@@ -337,6 +337,10 @@ export class SpeechTurns {
       if (queued || intent === 'uncertain' || incomplete) {
         if (!guard?.release) this.takeover()
         this.reset()
+        // Disposable synthetic-input run only. Observe the veto after reset.
+        if (globalThis.__fixtureVeto && heardFinal && intent === 'uncertain') {
+          globalThis.__fixtureVeto.push({ text, at: Date.now() })
+        }
         // A discarded utterance can contain a question. Never submit it as
         // a pending revision, or pass it to a task installed during reset.
         if (heardFinal && !incomplete && guard?.active(true)) this.onDiscard?.('cancelled', text)
