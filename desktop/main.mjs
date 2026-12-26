@@ -2552,11 +2552,13 @@ const overlayCaptureGuard = createOverlayCaptureGuard({
   clearPointer: () => mark({ name: 'pointer', state: 'clear', preview: true }),
   hideWindow() {
     overlay.webContents.send('mark', { name: 'overlayVisibility', hidden: true })
+    if (control?.capabilities?.backend === 'wayland-portal') return
     overlay.setOpacity?.(0)
     overlay.hide?.()
   },
   restoreWindow() {
     overlay.webContents.send('mark', { name: 'overlayVisibility', hidden: false })
+    if (control?.capabilities?.backend === 'wayland-portal') return
     overlay.setOpacity?.(1)
     overlay.showInactive?.()
     refreshPanelOrder()
