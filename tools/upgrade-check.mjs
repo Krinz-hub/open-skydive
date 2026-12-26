@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -93,6 +93,8 @@ async function check(executablePath, version, create) {
       if(win && create && process.env.TEST_IN_APP==='1'){
         assert.equal(version,'0.6.3')
         const staged=join(profile,'updates','Open-Skydive-0.6.5-windows-x64.exe')
+        run('powershell.exe','-NoProfile','-NonInteractive','-Command',
+          'Write-Output "Helper SHA-256 support"; (Get-FileHash -LiteralPath $env:SAMPLE_EXE -Algorithm SHA256).Hash')
         const ended=once(childProcess,'exit',{signal:AbortSignal.timeout(30000)})
         await call('applyUpdate').catch(error=>{
           // The app exits synchronously with its restart request.
@@ -104,9 +106,11 @@ async function check(executablePath, version, create) {
         assert.equal(code,0)
         for(let i=0;i<100 && existsSync(staged);i++)await pause(1000)
         await pause(6000)
+        const remaining=readdirSync(join(profile,'updates')).filter(name=>name.startsWith('apply-win-'))
+        console.log('Remaining PowerShell helpers',remaining.length)
         process.env.OBSERVED_APP=executablePath
         run('pwsh','-NoProfile','-Command',
-          '$v=(Get-Item -LiteralPath $env:OBSERVED_APP).VersionInfo.ProductVersion; Write-Output "Installed file version $v"; ' +
+          '$v=(Get-ItemProperty -LiteralPath HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OpenSkydive).DisplayVersion; Write-Output "Installed registry version $v"; ' +
           '$started=@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:OBSERVED_APP -and $_.CommandLine -notmatch "--type=" }); ' +
           'Write-Output "Running main processes for the installed binary before relaunch check: $($started.Count)"')
         assert.ok(!existsSync(staged),'installer was not consumed by the updater')
