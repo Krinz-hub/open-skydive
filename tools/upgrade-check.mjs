@@ -16,6 +16,49 @@ const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: 'inherit', timeou
 const temp = mkdtempSync(join(tmpdir(), 'upgrade-'))
 const profile = join(temp, 'profile')
 
+// In a disposable Windows guest use the real updater after the old app closes.
+// Retain the child exit status, which is unavailable to the exiting app.
+async function checkCurrentHelper(execPath){
+  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
+  assert.equal(process.platform,'win32')
+  const {createUpdater}=await import('../desktop/updater.mjs')
+  const sha='f7e62d4bdbe3251323bd184fa784a5b6920e1af91a9afb38a780d279016ec138'
+  const file=join(profile,'updates','Open-Skydive-0.6.5-windows-x64.exe')
+  assert.ok(previousPid>0)
+  let exit,child
+  const updater=createUpdater({directory:profile,execPath,pid:previousPid,currentVersion:'0.6.3',isPackaged:true,
+    spawnImpl(cmd,args,opts){
+      assert.equal(cmd,'powershell.exe')
+      assert.equal(args[9],file)
+      assert.equal(args[10],sha)
+      assert.equal(args[11],execPath)
+      child=spawn(cmd,args,opts)
+      exit=once(child,'exit',{signal:AbortSignal.timeout(110000)})
+      return child
+    }
+  })
+  const state=await updater.check()
+  console.log('Source updater',state.phase,state.latestVersion)
+  assert.equal(state.phase,'ready')
+  assert.equal(state.latestVersion,'0.6.5')
+  assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),sha)
+  const res=await updater.apply()
+  assert.equal(res.action,'restarting')
+  child.ref()
+  const [code,signal]=await exit
+  console.log('Windows helper exit',code,signal,'file consumed',!existsSync(file))
+  await pause(5000)
+  const remaining=readdirSync(join(profile,'updates')).filter(name=>name.startsWith('apply-win-'))
+  console.log('Remaining helpers',remaining.length)
+  run('pwsh','-NoProfile','-Command',
+    '$v=(Get-ItemProperty -LiteralPath HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OpenSkydive).DisplayVersion; Write-Output "Installed registry version $v"')
+  assert.equal(code,0)
+  assert.equal(signal,null)
+  assert.ok(!existsSync(file))
+  assert.equal(remaining.length,0)
+}
+let previousPid
+
 async function check(executablePath, version, create) {
   const standalone=win && create && process.env.TEST_IN_APP==='1'
   if(standalone)assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
@@ -89,6 +132,7 @@ async function check(executablePath, version, create) {
     await page.locator('#wfParamSubmit').click()
     await done(create ? 'Old Forest' : 'Green Valley')
     console.log(version, 'shortcut + workflow + offline replay passed', create ? 'before upgrade' : 'after upgrade')
+    if (win && create) previousPid=childProcess.pid
     if (!create) assert.ok(voice)
     if (process.env.TEST_RELEASE_UPDATE==='1') {
       assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
@@ -182,6 +226,12 @@ if (process.argv[2] === 'local') {
       await check('/usr/bin/open-skydive',version,old)
       if(process.env.COMPARE_SPEECH==='1')execFileSync(process.execPath,['tools/compare-voices.mjs',version],{stdio:'inherit',timeout:260000})
     } else if (win) {
+      if(!old && process.env.TEST_SOURCE_HELPER==='1') {
+        const exe=join(process.env.LOCALAPPDATA,'Programs','Open Skydive','Open Skydive.exe')
+        await checkCurrentHelper(exe)
+        await check(exe,version,false)
+        continue
+      }
       if(!old && process.env.TEST_IN_APP==='1'){
         assert.equal(process.env.TEST_RELEASE_UPDATE,'1')
         await check(join(process.env.LOCALAPPDATA,'Programs','Open Skydive','Open Skydive.exe'),version,false)
