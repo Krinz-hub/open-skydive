@@ -1,9 +1,9 @@
 // Disposable hosted VMs only. No publishing, credentials, microphone or model.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, copyFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -15,73 +15,6 @@ const win = platform === 'win32'
 const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: 'inherit', timeout: 180000 })
 const temp = mkdtempSync(join(tmpdir(), 'upgrade-'))
 const profile = join(temp, 'profile')
-
-// In a disposable Windows guest use the real updater after the old app closes.
-// Retain the child exit status, which is unavailable to the exiting app.
-async function checkCurrentHelper(execPath){
-  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
-  assert.equal(process.platform,'win32')
-  const {createUpdater}=await import('../desktop/updater.mjs')
-  const sha='f7e62d4bdbe3251323bd184fa784a5b6920e1af91a9afb38a780d279016ec138'
-  const file=join(profile,'updates','Open-Skydive-0.6.5-windows-x64.exe')
-  assert.ok(previousPid>0)
-  let exit,child
-  const updater=createUpdater({directory:profile,execPath,pid:previousPid,currentVersion:'0.6.3',isPackaged:true,
-    spawnImpl(cmd,args,opts){
-      assert.equal(cmd,'powershell.exe')
-      assert.equal(args[9],file)
-      assert.equal(args[10],sha)
-      assert.equal(args[11],execPath)
-      // Run a harmless file-write probe using the same startup modes.
-      const probe=join(profile,'startup.ps1')
-      const marker=join(profile,'marker.txt')
-      writeFileSync(probe,'param([string]$File)\r\n[IO.File]::WriteAllText($File,"ok")\r\n')
-      let working
-      for(const [label,detach,hide,pipe,style] of [
-        ['original',true,true,false,true],['no-style',true,true,false,false],
-        ['capture',true,true,true,true],['attached',false,true,false,true],
-        ['default-window',true,false,false,false],['attached-pipe',false,true,true,false]
-      ]){
-        const path=marker+label
-        const a=[...args.slice(0,4),...(style?args.slice(4,6):[]),'-File',probe,path]
-        const options={detached:detach,windowsHide:hide,stdio:pipe?['ignore','pipe','pipe']:'ignore'}
-        const probeRun=spawnSync(cmd,a,{...options,timeout:15000})
-        const status=probeRun.status
-        const match=existsSync(path) && readFileSync(path,'utf8')==='ok'
-        console.log('Helper probe',label,status,match)
-        if(status===0 && match && !working && detach && hide)working={label,style,options}
-      }
-      console.log('Helper file bytes',readFileSync(args[7]).length)
-      const actualArgs=working?.style===false ? [...args.slice(0,4),...args.slice(6)] : args
-      console.log('Observed mode',working?.label??'diagnostic capture')
-      child=spawn(cmd,actualArgs,working?.options??{...opts,stdio:['ignore','pipe','pipe']})
-      if(child.stdout)child.stdout.resume()
-      if(child.stderr)child.stderr.on('data',b=>console.log('Helper stderr type',String(b).match(/(CommandNotFoundException|UnauthorizedAccessException|ParserError|SecurityError|ParameterBindingException|Hash mismatch|FileNotFoundException|InvalidOperation)/)?.[0]||'other'))
-      exit=once(child,'exit',{signal:AbortSignal.timeout(110000)})
-      return child
-    }
-  })
-  const state=await updater.check()
-  console.log('Source updater',state.phase,state.latestVersion)
-  assert.equal(state.phase,'ready')
-  assert.equal(state.latestVersion,'0.6.5')
-  assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),sha)
-  const res=await updater.apply()
-  assert.equal(res.action,'restarting')
-  child.ref()
-  const [code,signal]=await exit
-  console.log('Windows helper exit',code,signal,'file consumed',!existsSync(file))
-  await pause(5000)
-  const remaining=readdirSync(join(profile,'updates')).filter(name=>name.startsWith('apply-win-'))
-  console.log('Remaining helpers',remaining.length)
-  run('pwsh','-NoProfile','-Command',
-    '$v=(Get-ItemProperty -LiteralPath HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OpenSkydive).DisplayVersion; Write-Output "Installed registry version $v"')
-  assert.equal(code,0)
-  assert.equal(signal,null)
-  assert.ok(!existsSync(file))
-  assert.equal(remaining.length,0)
-}
-let previousPid
 
 async function check(executablePath, version, create) {
   const standalone=win && create && process.env.TEST_IN_APP==='1'
@@ -156,7 +89,6 @@ async function check(executablePath, version, create) {
     await page.locator('#wfParamSubmit').click()
     await done(create ? 'Old Forest' : 'Green Valley')
     console.log(version, 'shortcut + workflow + offline replay passed', create ? 'before upgrade' : 'after upgrade')
-    if (win && create) previousPid=childProcess.pid
     if (!create) assert.ok(voice)
     if (process.env.TEST_RELEASE_UPDATE==='1') {
       assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
@@ -206,8 +138,9 @@ async function check(executablePath, version, create) {
         run('pwsh','-NoProfile','-Command',
           '$v=(Get-ItemProperty -LiteralPath HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OpenSkydive).DisplayVersion; Write-Output "Installed registry version $v"; ' +
           '$started=@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:OBSERVED_APP -and $_.CommandLine -notmatch "--type=" }); ' +
-          'Write-Output "Running main processes for the installed binary before relaunch check: $($started.Count)"')
+          'Write-Output "Running main processes for the installed binary before relaunch check: $($started.Count)"; if ($v -ne "0.6.5" -or $started.Count -lt 1) {exit 1}')
         assert.ok(!existsSync(staged),'installer was not consumed by the updater')
+        assert.equal(remaining.length,0)
         console.log('Old process exited cleanly and the updater consumed the staged file')
       }
     }
@@ -250,12 +183,6 @@ if (process.argv[2] === 'local') {
       await check('/usr/bin/open-skydive',version,old)
       if(process.env.COMPARE_SPEECH==='1')execFileSync(process.execPath,['tools/compare-voices.mjs',version],{stdio:'inherit',timeout:260000})
     } else if (win) {
-      if(!old && process.env.TEST_SOURCE_HELPER==='1') {
-        const exe=join(process.env.LOCALAPPDATA,'Programs','Open Skydive','Open Skydive.exe')
-        await checkCurrentHelper(exe)
-        await check(exe,version,false)
-        continue
-      }
       if(!old && process.env.TEST_IN_APP==='1'){
         assert.equal(process.env.TEST_RELEASE_UPDATE,'1')
         await check(join(process.env.LOCALAPPDATA,'Programs','Open Skydive','Open Skydive.exe'),version,false)
@@ -266,7 +193,17 @@ if (process.argv[2] === 'local') {
       process.env.SAMPLE_EXE = exe
       run('pwsh','-NoProfile','-Command','(Get-AuthenticodeSignature -LiteralPath $env:SAMPLE_EXE).Status.ToString()')
       run(exe,'/S')
-      await check(join(process.env.LOCALAPPDATA,'Programs','Open Skydive','Open Skydive.exe'),version,old)
+      const root=join(process.env.LOCALAPPDATA,'Programs','Open Skydive')
+      if(old && process.env.TEST_SOURCE_MODULE==='1'){
+        // Test the current updater in an isolated, versioned install. No repackaging.
+        assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
+        const path=join(root,'resources','app','desktop','updater.mjs')
+        assert.ok(existsSync(path))
+        copyFileSync('desktop/updater.mjs',path)
+        assert.deepEqual(readFileSync(path),readFileSync('desktop/updater.mjs'))
+        console.log('Test installation: v0.6.3 with the source updater module')
+      }
+      await check(join(root,'Open Skydive.exe'),version,old)
     } else {
       assert.equal(process.arch,'arm64')
       const pkg = fetchFile('Open-Skydive-' + version + '-mac-arm64.pkg',version,

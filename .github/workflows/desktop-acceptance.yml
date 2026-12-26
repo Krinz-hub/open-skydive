@@ -16,7 +16,8 @@ jobs:
     env:
       SKYDIVE_SPEECH_WARMUP: '0'
       TEST_RELEASE_UPDATE: '1'
-      TEST_SOURCE_HELPER: '1'
+      TEST_IN_APP: '1'
+      TEST_SOURCE_MODULE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

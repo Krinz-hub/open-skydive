@@ -1269,7 +1269,9 @@ export function createUpdater({
             installRoot,
             helper,
           ],
-          { detached: true, stdio: 'ignore', windowsHide: true },
+          // Detached Windows PowerShell can exit 0 without running -File.
+          // finishRestart releases our event-loop reference before quitting.
+          { stdio: 'ignore', windowsHide: true },
         )
         return finishRestart(child)
       } catch (e) {
