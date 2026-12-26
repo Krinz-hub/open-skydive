@@ -1,13 +1,13 @@
 // Disposable hosted VMs only. No publishing, credentials, microphone or model.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { _electron } from 'playwright-core'
+import { _electron, chromium } from 'playwright-core'
 import { openPractice } from './launch-practice.mjs'
 
 const { platform } = process
@@ -17,7 +17,9 @@ const temp = mkdtempSync(join(tmpdir(), 'upgrade-'))
 const profile = join(temp, 'profile')
 
 async function check(executablePath, version, create) {
-  const child = await _electron.launch({
+  const standalone=win && create && process.env.TEST_IN_APP==='1'
+  if(standalone)assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
+  const child = standalone ? null : await _electron.launch({
     executablePath,
     ...(process.env.WAYLAND_DISPLAY==='wayland-test' ? {env:{...process.env,DISPLAY:''}} : {}),
     chromiumSandbox: true,
@@ -25,11 +27,35 @@ async function check(executablePath, version, create) {
       '--disable-dev-shm-usage', ...(process.env.WAYLAND_DISPLAY==='wayland-test' ? ['--ozone-platform=wayland'] : []), ...(process.argv[2] === 'local' ? ['.'] : []), ...(platform === 'darwin' ? ['--use-mock-keychain'] : [])],
     timeout: 60000,
   })
-  const childProcess=child.process()
+  const childProcess=standalone ? spawn(executablePath,[
+    '--user-data-dir='+profile, '--use-fake-device-for-media-stream', '--disable-gpu',
+    '--remote-debugging-address=127.0.0.1','--remote-debugging-port=0'
+  ],{stdio:['ignore','ignore','pipe']}) : child.process()
   try {
-    const page = await child.firstWindow()
+    let page
+    if(standalone){
+      const portFile=join(profile,'DevToolsActivePort')
+      let endpoint, partial=''
+      childProcess.stderr.on('data',chunk=>{
+        if(endpoint)return
+        partial=(partial+chunk).slice(-4096)
+        const found=partial.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)(\/devtools\/browser\/[a-z0-9-]+)\s/i)
+        if(found)endpoint=found.slice(1)
+      })
+      for(let i=0;i<300 && !endpoint && !existsSync(portFile);i++)await pause(100)
+      if(!endpoint)await pause(200)
+      const [port,socket]=endpoint || readFileSync(portFile,'utf8').trim().split(/\r?\n/)
+      assert.match(port,/^\d+$/)
+      assert.match(socket,/^\/devtools\/browser\/[a-z0-9-]+$/i)
+      const browser=await chromium.connectOverCDP('ws://127.0.0.1:'+port+socket,{timeout:25000})
+      const ctx=browser.contexts()[0]
+      page=ctx.pages()[0] || await ctx.waitForEvent('page',{timeout:25000})
+      await page.waitForSelector('body[data-ready=yes]',{timeout:25000})
+    }else page=await child.firstWindow()
     page.setDefaultTimeout(25000)
-    const actual = await child.evaluate(({ app }) => app.getVersion())
+    const actual = standalone
+      ? await page.evaluate(()=>window.sky.call('boot','en').then(x=>x.updater.currentVersion))
+      : await child.evaluate(({ app }) => app.getVersion())
     console.log('Running', actual, platform, process.arch)
     if(process.env.WAYLAND_DISPLAY==='wayland-test'){
       const wayland=await child.evaluate(({app})=>[process.env.DISPLAY||'',process.env.WAYLAND_DISPLAY,app.commandLine.getSwitchValue('ozone-platform')])
@@ -117,7 +143,12 @@ async function check(executablePath, version, create) {
         console.log('Old process exited cleanly and the updater consumed the staged file')
       }
     }
-  } finally { if(childProcess.exitCode===null && childProcess.signalCode===null)await child.close() }
+  } finally {
+    if(childProcess.exitCode===null && childProcess.signalCode===null){
+      if(standalone)childProcess.kill()
+      else await child.close()
+    }
+  }
 }
 
 function fetchFile(name, version, digest) {
