@@ -69,6 +69,11 @@ if(version==='synthesize'){
       await openPractice(page)
       await page.bringToFront()
       const ready=Math.round(performance.now()-start)
+      const prefs=await page.evaluate(()=>window.sky.call('setSpeechPrefs',{speechPack:'qwen3',speechLanguage:'auto',speechWarmup:false,ttsEnabled:false}))
+      console.log('Offline engine selected',prefs.speechPack,prefs.speechLanguage,prefs.voice)
+      assert.equal(prefs.speechPack,'qwen3')
+      assert.equal(prefs.speechLanguage,'auto')
+      assert.ok(prefs.voice)
       await page.evaluate(()=>{
         const poster=document.querySelector('.poster')
         const s=window.test={initial:poster.dataset.theme,themes:[],stops:0,errors:0}
@@ -104,13 +109,15 @@ if(version==='synthesize'){
         })
       })
       await page.locator('#mic').click()
-      await page.waitForTimeout(Math.ceil(samples.length/16)+1600)
+      await page.waitForTimeout(Math.ceil(samples.length/16)+5000)
       const s=await page.evaluate(()=>({...window.test,final:document.querySelector('.poster').dataset.theme}))
       const stop=expected==='stop'
       const ok=s.initial==='sea' && s.errors===0 && (stop
         ? s.stops===1 && !s.themes.length && s.final==='sea' && s.phase==='idle'
         : s.stops===0 && s.themes.length===1 && s.themes[0]===expected && s.final===expected && s.phase==='done')
       const delta=t=>s.endAt!=null && t!=null?Math.round(t-s.endAt):null
+      const engine=await page.evaluate(()=>window.sky.call('boot','en').then(v=>v.speechPack))
+      assert.equal(engine,'qwen3')
       console.log('Practice replay',JSON.stringify({version,i,text,expected,ok,ready,change:delta(s.changeAt),completion:delta(s.doneAt??s.stopAt),...s}))
     }finally{await app.close()}
   }
