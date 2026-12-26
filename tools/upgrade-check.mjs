@@ -1,9 +1,9 @@
 // Disposable hosted VMs only. No publishing, credentials, microphone or model.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -32,7 +32,31 @@ async function checkCurrentHelper(execPath){
       assert.equal(args[9],file)
       assert.equal(args[10],sha)
       assert.equal(args[11],execPath)
-      child=spawn(cmd,args,opts)
+      // Run a harmless file-write probe using the same startup modes.
+      const probe=join(profile,'startup.ps1')
+      const marker=join(profile,'marker.txt')
+      writeFileSync(probe,'param([string]$File)\r\n[IO.File]::WriteAllText($File,"ok")\r\n')
+      let working
+      for(const [label,detach,hide,pipe,style] of [
+        ['original',true,true,false,true],['no-style',true,true,false,false],
+        ['capture',true,true,true,true],['attached',false,true,false,true],
+        ['default-window',true,false,false,false],['attached-pipe',false,true,true,false]
+      ]){
+        const path=marker+label
+        const a=[...args.slice(0,4),...(style?args.slice(4,6):[]),'-File',probe,path]
+        const options={detached:detach,windowsHide:hide,stdio:pipe?['ignore','pipe','pipe']:'ignore'}
+        const probeRun=spawnSync(cmd,a,{...options,timeout:15000})
+        const status=probeRun.status
+        const match=existsSync(path) && readFileSync(path,'utf8')==='ok'
+        console.log('Helper probe',label,status,match)
+        if(status===0 && match && !working && detach && hide)working={label,style,options}
+      }
+      console.log('Helper file bytes',readFileSync(args[7]).length)
+      const actualArgs=working?.style===false ? [...args.slice(0,4),...args.slice(6)] : args
+      console.log('Observed mode',working?.label??'diagnostic capture')
+      child=spawn(cmd,actualArgs,working?.options??{...opts,stdio:['ignore','pipe','pipe']})
+      if(child.stdout)child.stdout.resume()
+      if(child.stderr)child.stderr.on('data',b=>console.log('Helper stderr type',String(b).match(/(CommandNotFoundException|UnauthorizedAccessException|ParserError|SecurityError|ParameterBindingException|Hash mismatch|FileNotFoundException|InvalidOperation)/)?.[0]||'other'))
       exit=once(child,'exit',{signal:AbortSignal.timeout(110000)})
       return child
     }
