@@ -1,5 +1,6 @@
 // Lightweight desktop updater: HTTPS manifest + streaming SHA-256 check + safe post-quit swap.
 import { createHash, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { execFileSync, spawn } from 'node:child_process'
 import {
   accessSync,
@@ -1231,10 +1232,18 @@ export function createUpdater({
       writeFileSync(
         helper,
         [
-          'param([int]$OldPid, [string]$Installer, [string]$ExpectedSha, [string]$TargetExe, [string]$InstallRoot, [string]$SelfScript)',
+          'param([int]$OldPid, [string]$Installer, [string]$ExpectedSha, [string]$TargetExe, [string]$InstallRoot, [string]$SelfScript, [switch]$Launch)',
           '$ErrorActionPreference = "Stop"',
+          'if ($Launch) {',
+          '  $paths = @($SelfScript, $OldPid, $Installer, $ExpectedSha, $TargetExe, $InstallRoot, $SelfScript)',
+          `  $quoted = $paths | ForEach-Object { '"{0}"' -f $_ }`,
+          '  $params = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File") + $quoted',
+          '  Start-Process -FilePath (Join-Path $PSHOME "powershell.exe") -ArgumentList $params -WindowStyle Hidden',
+          '  exit 0',
+          '}',
           'try {',
           '  Wait-Process -Id $OldPid -Timeout 30 -ErrorAction SilentlyContinue',
+          '  if (Get-Process -Id $OldPid -ErrorAction SilentlyContinue) { throw "Application is still running" }',
           '  $hash = (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash.ToLowerInvariant()',
           '  if ($hash -ne $ExpectedSha) { throw "SHA-256 mismatch" }',
           '  $proc = Start-Process -FilePath $Installer -ArgumentList "/S /D=$InstallRoot" -Wait -PassThru',
@@ -1262,6 +1271,7 @@ export function createUpdater({
             'Hidden',
             '-File',
             helper,
+            '-Launch',
             String(pid),
             downloadedFile,
             expectedSha256,
@@ -1269,10 +1279,12 @@ export function createUpdater({
             installRoot,
             helper,
           ],
-          // Detached Windows PowerShell can exit 0 without running -File.
-          // finishRestart releases our event-loop reference before quitting.
-          { stdio: 'ignore', windowsHide: true },
+          { stdio: 'ignore', windowsHide: true, timeout: 15000 },
         )
+        // Detached PowerShell can exit 0 without reading -File. An attached
+        // launcher must start the independent worker before Electron quits.
+        const [code] = await once(child, 'exit')
+        if (code !== 0) throw Error('无法启动 Windows 更新程序')
         return finishRestart(child)
       } catch (e) {
         rmSync(helper, { force: true })
