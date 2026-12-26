@@ -33,13 +33,6 @@ try {
     env:{...process.env,SKYDIVE_SPEECH_WARMUP:'0',
       BASE_URL:'http://127.0.0.1:'+service.address().port,AUTH_TOKEN:'offline-fixture',SKYDIVE_MODEL:'gpt-4.1'}})
   app.process().on('exit',(code,signal)=>console.log('App process exit',code,signal))
-  const dumps=await app.evaluate(({app,crashReporter})=>{
-    crashReporter.start({uploadToServer:false,compress:false})
-    return app.getPath('crashDumps')
-  })
-  app.process().on('exit',(_code,signal)=>{
-    if(signal)execFileSync('/usr/bin/python3',['tools/read-native-trace.py',dumps],{stdio:'inherit',timeout:60000})
-  })
   const page=await app.firstWindow()
   page.on('crash',()=>console.log('Panel renderer crashed'))
   await openPractice(page)
