@@ -61,6 +61,33 @@ async function check(executablePath, version, create) {
     await done(create ? 'Old Forest' : 'Green Valley')
     console.log(version, 'shortcut + workflow + offline replay passed', create ? 'before upgrade' : 'after upgrade')
     if (!create) assert.ok(voice)
+    if (process.env.TEST_RELEASE_UPDATE==='1') {
+      assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
+      const state=await call('checkUpdate')
+      console.log('Updater result',version,state.phase,state.latestVersion,state.canInstallInPlace)
+      assert.equal(state.latestVersion,'0.6.5')
+      if(!create)assert.equal(state.phase,'up-to-date')
+      else if(platform==='linux'){
+        assert.equal(state.canInstallInPlace,false)
+        assert.equal(state.phase,'available')
+      }else if(win || state.canInstallInPlace){
+        assert.equal(state.phase,'ready')
+        assert.equal(state.canInstallInPlace,true)
+        const suffix=win?'windows-x64.exe':'mac-arm64.dmg'
+        const file=join(profile,'updates','Open-Skydive-0.6.5-'+suffix)
+        const digest=createHash('sha256').update(readFileSync(file)).digest('hex')
+        assert.equal(digest,win?'f7e62d4bdbe3251323bd184fa784a5b6920e1af91a9afb38a780d279016ec138':'028bc8cf33f6ce4b15a272e755c5dceec27b09a21dc778d339bdad8ae2b58937')
+        console.log('Updater staged release digest matches pinned asset',digest)
+        if(win){
+          process.env.SAMPLE_EXE=file
+          run('pwsh','-NoProfile','-Command','(Get-AuthenticodeSignature -LiteralPath $env:SAMPLE_EXE).Status.ToString()')
+        }else{
+          run('codesign','--verify','--strict',file)
+          run('xcrun','stapler','validate',file)
+        }
+      }else assert.equal(state.phase,'available')
+      if(create)assert.equal(new URL(state.releaseUrl).pathname,'/Valen-Team/open-skydive/releases/tag/v0.6.5')
+    }
   } finally { await child.close() }
 }
 

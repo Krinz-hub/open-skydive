@@ -5,6 +5,28 @@ on:
 permissions:
   contents: read
 jobs:
+  release-replay:
+    if: contains(github.event.head_commit.message, '[release-replay]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    env:
+      SKYDIVE_SPEECH_WARMUP: '0'
+      TEST_RELEASE_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Check for updates on the installed builds and verify staged assets
+        run: node tools/upgrade-check.mjs
   upgrade:
     if: contains(github.event.head_commit.message, '[upgrade]')
     strategy:
