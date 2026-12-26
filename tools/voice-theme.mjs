@@ -9,6 +9,13 @@ assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
 assert.equal(process.platform,'linux')
 assert.ok(process.env.DISPLAY)
 const run=(cmd,...args)=>execFileSync(cmd,args,{timeout:30000})
+import { Speech } from '../desktop/speech.mjs'
+import { resolveVoicePack } from '../desktop/speech-packs.mjs'
+import sherpa from 'sherpa-onnx-node'
+const pack=resolveVoicePack('zh-en',{resourcesPath:'/opt/open-skydive/resources'})
+assert.ok(pack)
+let finals=[]
+const engine=new Speech(pack.dir,(text,final)=>{if(final)finals.push(text)},'normal')
 const cases=[
   ['en-us','Change the color to Sunset','dusk',145],
   ['cmn','把配色改成日落','dusk',145],
@@ -24,6 +31,11 @@ for (const [voice,phrase,expected,rate] of cases) {
   run('espeak-ng','-v',voice,'-s',String(rate),'-w',file,phrase)
   const wav=join(d,'padded.wav')
   run('sox',file,'-r','16000','-c','1',wav,'pad','1','4')
+  const {samples}=sherpa.readWave(wav)
+  finals=[]
+  engine.reset()
+  for(let j=0;j<samples.length;j+=320)engine.push(samples.subarray(j,j+320))
+  console.log('Direct recognition',phrase,rate,run('espeak-ng','-v',voice,'-q','-x',phrase).toString().trim(),JSON.stringify(finals))
   const ms=Math.ceil(1000*Number(run('soxi','-D',wav)))
   const child=await _electron.launch({executablePath:'/usr/bin/open-skydive',chromiumSandbox:true,
     args:['--disable-gpu','--user-data-dir='+join(d,'profile'),'--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture='+wav+'%noloop']})
