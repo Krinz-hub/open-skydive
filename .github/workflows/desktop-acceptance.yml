@@ -24,22 +24,29 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-fund --no-audit
-      - name: Install v0.6.3 and upgrade to v0.6.5 with one disposable profile
-        run: node tools/upgrade-check.mjs
-      - name: Package this revision with the installed offline pack and test generated audio
+      - name: Generate the same Mandarin and English inputs for every build
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends sox espeak-ng
+          curl -fsSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2" -o "$RUNNER_TEMP/tts.tar.bz2"
+          echo "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c  $RUNNER_TEMP/tts.tar.bz2" | sha256sum -c -
+          tar -xjf "$RUNNER_TEMP/tts.tar.bz2" -C "$RUNNER_TEMP"
+          node tools/compare-voices.mjs synthesize
+      - name: Replay against v0.6.3 and v0.6.5 on the same guest
+        run: COMPARE_SPEECH=1 xvfb-run -a node tools/upgrade-check.mjs
+      - name: Replay against a DEB from source
+        run: |
           version="$(node -p "require('./package.json').devDependencies.electron")"
           zip="electron-v${version}-linux-x64.zip"
           curl -fsSL --retry 3 "https://github.com/electron/electron/releases/download/v${version}/$zip" -o "$RUNNER_TEMP/$zip"
           pack="$(node --input-type=module -e "import {modelName} from './desktop/speech-packs.mjs'; console.log(modelName)")"
           node tools/build-installers.mjs linux-x64 "$RUNNER_TEMP/$zip" --with-voice "/opt/open-skydive/resources/voice/$pack"
           sudo dpkg -i ./out/open-skydive_*_amd64.deb
-          curl -fsSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2" -o "$RUNNER_TEMP/tts.tar.bz2"
-          echo "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c  $RUNNER_TEMP/tts.tar.bz2" | sha256sum -c -
-          tar -xjf "$RUNNER_TEMP/tts.tar.bz2" -C "$RUNNER_TEMP"
-          SKYDIVE_TEST_KOKORO="$RUNNER_TEMP/kokoro-int8-multi-lang-v1_1" xvfb-run -a node tools/check-linux-speech.mjs
+          xvfb-run -a node tools/compare-voices.mjs source
+      - name: Separate offline Qwen3-ASR comparison
+        run: |
+          node tools/voice-install.mjs --pack qwen3
+          node tools/compare-voices.mjs qwen3
   x11:
     if: contains(github.event.head_commit.message, '[x11]')
     runs-on: ubuntu-24.04

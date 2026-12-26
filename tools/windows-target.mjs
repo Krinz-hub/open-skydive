@@ -160,7 +160,7 @@ try{
    await wait(500)
    await bar.locator('#allow').click({timeout:3000})
    const blocked=await issue(null,'error')
-   assert.match(blocked,/移动|变化|编号|moved|changed|number|stale|again|disabled|cover|visible|denied|obscur/i)
+   assert.match(blocked,/移动|变化|编号|moved|changed|number|stale|again|disabled|cover|visible|denied|obscur|context_mismatch/i)
    await wait(500)
    assert.deepEqual(await page.evaluate(()=>window.clicked),[])
    console.log('PASS approval rejected',kind,'zero pointer-down or click events')

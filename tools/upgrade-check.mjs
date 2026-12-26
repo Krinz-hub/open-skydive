@@ -93,6 +93,7 @@ if (process.argv[2] === 'local') {
       run('sudo','apt-get','install','-y',deb)
       run('dpkg-query','-W','open-skydive')
       await check('/usr/bin/open-skydive',version,old)
+      if(process.env.COMPARE_SPEECH==='1')execFileSync(process.execPath,['tools/compare-voices.mjs',version],{stdio:'inherit',timeout:260000})
     } else if (win) {
       const exe = fetchFile('Open-Skydive-' + version + '-windows-x64.exe', version,
         old ? 'eeaefd1c69b26cc6eba53aecf47bbdfcbd7b2071c17f8a0f6f1569bae338d924' : 'f7e62d4bdbe3251323bd184fa784a5b6920e1af91a9afb38a780d279016ec138')
