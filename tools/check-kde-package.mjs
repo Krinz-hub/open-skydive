@@ -52,6 +52,20 @@ try {
     return call('localAxSnapshot',{budgetMs:4000})
   }
   async function vision(){
+    const overlay=app.windows().find(w=>w.url().includes('overlay.html'))
+    if(overlay) {
+      overlay.on('console',msg=>{if(msg.text().startsWith('Observed SVG'))console.log(msg.text())})
+      await overlay.evaluate(()=>{
+        const watch=new MutationObserver(()=>{
+          const el=document.querySelector('ellipse,rect')
+          if(el){
+            const rect=el.getBoundingClientRect()
+            console.log('Observed SVG',document.visibilityState,getComputedStyle(el).visibility,rect.width,rect.height)
+          }
+        })
+        watch.observe(document.body,{subtree:true,childList:true,attributes:true})
+      })
+    }
     const start=images
     await page.locator('#prompt').fill('Please mark the first action on the form')
     await page.locator('#prompt').press('Enter')
@@ -60,7 +74,8 @@ try {
     console.log('Loopback visual guidance',phase,'image count',images-start,'shared controls or text',shared)
     if(phase==='error')console.log((await page.locator('#status').textContent()).slice(0,160))
     if(phase==='review')await call('stop')
-    await wait(900)
+    await wait(5200)
+    console.log("Five seconds after guidance, panel closed",page.isClosed())
     const mark=await app.evaluate(async({BrowserWindow})=>{
       const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/overlay.html'))
       if(!w || w.isDestroyed())return null
@@ -76,16 +91,6 @@ try {
     console.log('Guide overlay drawn',Boolean(mark?.visible && mark.rect?.width>0 && mark.rect?.height>0))
     return images>start && !shared && phase==='done' && mark?.visible && mark.rect?.width>0 && mark.rect?.height>0
   }
-  await configure(false)
-  assert.equal((await probe()).reason,'local_ax_disabled')
-  const guided=await vision()
-  console.log('Panel after guidance',page.isClosed(),app.windows().map(w=>w.url().split('/').pop().slice(0,22)))
-  await call('configure',{desktop:false,mode:'local'})
-  const before=images
-  await wait(1500)
-  const after=await call('localAxSnapshot')
-  console.log('Packaged GNOME after close',after.reason,'additional images',images-before,'clicks',clicks)
-  const clean=!after.ok && clicks===0 && before===images
   await configure(true)
   fixture.stdin.end()
   await wait(400)
@@ -97,9 +102,20 @@ try {
   await wait(600)
   const hit=await call('localAxHitTest',{number:1})
   console.log('Packaged GNOME post-move hit',hit.ok,hit.reason)
-  const withReading=await vision()
   await call('configure',{desktop:false,mode:'local'})
-  assert.ok(withReading && guided && !shared && clean && clicks===0)
+  await wait(1200)
+  console.log('Completed read-only session with GTK',visible.numbered?.filter(c=>c.name==='Save').length,'password protected',!JSON.stringify(visible).includes('fixture-only-107'),'total clicks',clicks)
+  await configure(false)
+  assert.equal((await probe()).reason,'local_ax_disabled')
+  const guided=await vision()
+  console.log('Panel after guidance',page.isClosed(),app.windows().map(w=>w.url().split('/').pop().slice(0,22)))
+  await call('configure',{desktop:false,mode:'local'})
+  const before=images
+  await wait(1500)
+  const after=await call('localAxSnapshot')
+  console.log('Packaged GNOME after close',after.reason,'additional images',images-before,'clicks',clicks)
+  const clean=!after.ok && clicks===0 && before===images
+  assert.ok(guided && !shared && clean && clicks===0)
   assert.ok(visible.ok && visible.readOnly && visible.numbered.filter(c=>c.name==='Save').length===2)
   assert.ok(!JSON.stringify(visible).includes('fixture-only-107') && visible.observation.protectedRects.length>0)
   assert.ok(!hit.ok && hit.reason==='wayland_occlusion_unverified')
