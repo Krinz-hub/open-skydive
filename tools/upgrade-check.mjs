@@ -25,6 +25,7 @@ async function check(executablePath, version, create) {
       '--disable-dev-shm-usage', ...(process.env.WAYLAND_DISPLAY==='wayland-test' ? ['--ozone-platform=wayland'] : []), ...(process.argv[2] === 'local' ? ['.'] : []), ...(platform === 'darwin' ? ['--use-mock-keychain'] : [])],
     timeout: 60000,
   })
+  const childProcess=child.process()
   try {
     const page = await child.firstWindow()
     page.setDefaultTimeout(25000)
@@ -92,22 +93,27 @@ async function check(executablePath, version, create) {
       if(win && create && process.env.TEST_IN_APP==='1'){
         assert.equal(version,'0.6.3')
         const staged=join(profile,'updates','Open-Skydive-0.6.5-windows-x64.exe')
-        const childProcess=child.process()
         const ended=once(childProcess,'exit',{signal:AbortSignal.timeout(30000)})
         await call('applyUpdate').catch(error=>{
           // The app exits synchronously with its restart request.
           if(!/closed|destroyed/i.test(error.message))throw error
         })
         const [code,signal]=await ended
+        console.log('Old process exit',code,signal)
         assert.equal(signal,null)
         assert.equal(code,0)
         for(let i=0;i<100 && existsSync(staged);i++)await pause(1000)
+        await pause(6000)
+        process.env.OBSERVED_APP=executablePath
+        run('pwsh','-NoProfile','-Command',
+          '$v=(Get-Item -LiteralPath $env:OBSERVED_APP).VersionInfo.ProductVersion; Write-Output "Installed file version $v"; ' +
+          '$started=@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:OBSERVED_APP -and $_.CommandLine -notmatch "--type=" }); ' +
+          'Write-Output "Running main processes for the installed binary before relaunch check: $($started.Count)"')
         assert.ok(!existsSync(staged),'installer was not consumed by the updater')
         console.log('Old process exited cleanly and the updater consumed the staged file')
-        await pause(6000)
       }
     }
-  } finally { if(child.process().exitCode===null)await child.close() }
+  } finally { if(childProcess.exitCode===null && childProcess.signalCode===null)await child.close() }
 }
 
 function fetchFile(name, version, digest) {
