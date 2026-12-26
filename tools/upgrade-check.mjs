@@ -1,7 +1,9 @@
 // Disposable hosted VMs only. No publishing, credentials, microphone or model.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { setTimeout as pause } from 'node:timers/promises'
+import { once } from 'node:events'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -87,8 +89,25 @@ async function check(executablePath, version, create) {
         }
       }else assert.equal(state.phase,'available')
       if(create)assert.equal(new URL(state.releaseUrl).pathname,'/Valen-Team/open-skydive/releases/tag/v0.6.5')
+      if(win && create && process.env.TEST_IN_APP==='1'){
+        assert.equal(version,'0.6.3')
+        const staged=join(profile,'updates','Open-Skydive-0.6.5-windows-x64.exe')
+        const childProcess=child.process()
+        const ended=once(childProcess,'exit',{signal:AbortSignal.timeout(30000)})
+        await call('applyUpdate').catch(error=>{
+          // The app exits synchronously with its restart request.
+          if(!/closed|destroyed/i.test(error.message))throw error
+        })
+        const [code,signal]=await ended
+        assert.equal(signal,null)
+        assert.equal(code,0)
+        for(let i=0;i<100 && existsSync(staged);i++)await pause(1000)
+        assert.ok(!existsSync(staged),'installer was not consumed by the updater')
+        console.log('Old process exited cleanly and the updater consumed the staged file')
+        await pause(6000)
+      }
     }
-  } finally { await child.close() }
+  } finally { if(child.process().exitCode===null)await child.close() }
 }
 
 function fetchFile(name, version, digest) {
@@ -122,6 +141,11 @@ if (process.argv[2] === 'local') {
       await check('/usr/bin/open-skydive',version,old)
       if(process.env.COMPARE_SPEECH==='1')execFileSync(process.execPath,['tools/compare-voices.mjs',version],{stdio:'inherit',timeout:260000})
     } else if (win) {
+      if(!old && process.env.TEST_IN_APP==='1'){
+        assert.equal(process.env.TEST_RELEASE_UPDATE,'1')
+        await check(join(process.env.LOCALAPPDATA,'Programs','Open Skydive','Open Skydive.exe'),version,false)
+        continue
+      }
       const exe = fetchFile('Open-Skydive-' + version + '-windows-x64.exe', version,
         old ? 'eeaefd1c69b26cc6eba53aecf47bbdfcbd7b2071c17f8a0f6f1569bae338d924' : 'f7e62d4bdbe3251323bd184fa784a5b6920e1af91a9afb38a780d279016ec138')
       process.env.SAMPLE_EXE = exe
