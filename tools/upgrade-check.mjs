@@ -17,9 +17,10 @@ const profile = join(temp, 'profile')
 async function check(executablePath, version, create) {
   const child = await _electron.launch({
     executablePath,
+    ...(process.env.WAYLAND_DISPLAY==='wayland-test' ? {env:{...process.env,DISPLAY:''}} : {}),
     chromiumSandbox: true,
     args: ['--user-data-dir=' + profile, '--use-fake-device-for-media-stream', '--disable-gpu',
-      '--disable-dev-shm-usage', ...(process.argv[2] === 'local' ? ['.'] : []), ...(platform === 'darwin' ? ['--use-mock-keychain'] : [])],
+      '--disable-dev-shm-usage', ...(process.env.WAYLAND_DISPLAY==='wayland-test' ? ['--ozone-platform=wayland'] : []), ...(process.argv[2] === 'local' ? ['.'] : []), ...(platform === 'darwin' ? ['--use-mock-keychain'] : [])],
     timeout: 60000,
   })
   try {
@@ -27,6 +28,11 @@ async function check(executablePath, version, create) {
     page.setDefaultTimeout(25000)
     const actual = await child.evaluate(({ app }) => app.getVersion())
     console.log('Running', actual, platform, process.arch)
+    if(process.env.WAYLAND_DISPLAY==='wayland-test'){
+      const wayland=await child.evaluate(({app})=>[process.env.DISPLAY||'',process.env.WAYLAND_DISPLAY,app.commandLine.getSwitchValue('ozone-platform')])
+      assert.deepEqual(wayland,['','wayland-test','wayland'])
+      console.log('No X display, Wayland client',wayland)
+    }
     assert.equal(actual, version)
     await openPractice(page)
     await page.bringToFront()

@@ -29,6 +29,8 @@ sleep 2
 /usr/libexec/xdg-desktop-portal -r >"$log/portal" 2>&1 &
 sleep 3
 xdotool key Escape
+export SKYDIVE_SPEECH_WARMUP=0
+if test "${TEST_DEB_UPGRADE:-0}" = 1; then exec node tools/upgrade-check.mjs; fi
 # Keep stdin open to the sample window for the entire test.
 mkfifo "$log/../control"
 exec 4<>"$XDG_RUNTIME_DIR/control"
