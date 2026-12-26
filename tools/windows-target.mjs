@@ -17,10 +17,6 @@ import koffi from 'koffi'
 assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted')
 const dir=mkdtempSync(join(tmpdir(),'uia-'))
 assert.equal(process.platform,'win32')
-const install=join(dir,'setup.exe')
-execFileSync('curl.exe',['-fsSL','--retry','3','-o',install,'https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/Open-Skydive-0.6.5-windows-x64.exe'],{timeout:180000})
-assert.equal(createHash('sha256').update(readFileSync(install)).digest('hex'),'f7e62d4bdbe3251323bd184fa784a5b6920e1af91a9afb38a780d279016ec138')
-execFileSync(install,['/S'],{timeout:120000})
 const script=join(dir,'window.cjs')
 writeFileSync(script,`
 const {app,BrowserWindow}=require('electron')
@@ -103,8 +99,8 @@ try{
     target.setBounds({x:10,y:95,width:400,height:385})
     target.setAlwaysOnTop(false)
  })
- client=await _electron.launch({executablePath:join(process.env.LOCALAPPDATA,'Programs','Open Skydive','Open Skydive.exe'),
-    chromiumSandbox:true,args:['--disable-gpu','--user-data-dir='+join(dir,'profile'),'--use-fake-device-for-media-stream'],
+ client=await _electron.launch({executablePath:createRequire(import.meta.url)('electron'),
+    chromiumSandbox:true,args:['--disable-gpu','--user-data-dir='+join(dir,'profile'),'--use-fake-device-for-media-stream','.'],
     env:{...process.env,BASE_URL:'http://127.0.0.1:'+service.address().port,AUTH_TOKEN:'offline-fixture',SKYDIVE_MODEL:'gpt-4.1',SKYDIVE_SPEECH_WARMUP:'0'}})
  assert.equal(await client.evaluate(({app})=>app.getVersion()),'0.6.5')
  const bar=await client.firstWindow()
@@ -123,7 +119,7 @@ try{
  setForeground(BigInt(hwnd))
  await wait(700)
  const seen=await call('localAxSnapshot',{budgetMs:4000})
- console.log('Installed UIA',seen.ok,seen.reason,seen.numbered?.map(c=>[c.role,c.name==='Save']),seen.observation?.protectedRects.length,seen.stats?.elapsedMs)
+ console.log('Source UIA',seen.ok,seen.reason,seen.numbered?.map(c=>[c.role,c.name==='Save']),seen.observation?.protectedRects.length,seen.stats?.elapsedMs)
  assert.ok(seen.ok && seen.numbered.filter(c=>c.name==='Save').length===2 && seen.observation.protectedRects.length)
  assert.ok(!JSON.stringify(seen).includes('fictional-531'))
  async function issue(text,expected) {
@@ -135,7 +131,9 @@ try{
    const actual=await bar.locator('#feedback').getAttribute('data-phase')
    const msg=(await bar.locator('#status').textContent()).slice(0,150)
    assert.ok(!msg.includes('fictional-531'))
-   console.log('Installed panel',text||'approval',actual,msg)
+   if(text==='show numbers')assert.match(msg,/Control numbers .*click 1.*mark 1/)
+   if(msg.includes('context_mismatch'))assert.match(msg,/Could not verify the target/)
+   console.log('Source panel',text||'approval',actual,msg)
    assert.equal(actual,expected)
    return msg
  }
@@ -149,7 +147,7 @@ try{
  assert.match(msg,/移动|变化|编号|moved|changed|number|stale|again|disabled/i)
  await wait(500)
  assert.deepEqual(await page.evaluate(()=>window.clicked),[])
- console.log('PASS installed application rejected disabled Save during approval; neither button clicked')
+ console.log('PASS application rejected disabled Save during approval; neither button clicked')
  async function pendingMutation(kind,mutate,restore) {
    await page.bringToFront()
    setForeground(BigInt(hwnd))
@@ -208,7 +206,7 @@ try{
  await issue('Please mark the canvas','done')
  const overlay=client.windows().find(w=>w.url().includes('overlay.html'))
  const mark=await overlay?.locator('ellipse, rect').first().boundingBox({timeout:3000})
- console.log('Installed guide overlay',Boolean(mark),'images',images-start,'metadata shared',shared)
+ console.log('Source guide overlay',Boolean(mark),'images',images-start,'metadata shared',shared)
  assert.ok(mark && images>start && !shared)
  assert.deepEqual(await page.evaluate(()=>window.clicked),[])
  const origin=await client.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/overlay.html')).getContentBounds())
