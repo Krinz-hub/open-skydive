@@ -2548,8 +2548,6 @@ async function routeFinalUtterance(commandText, { voice = false, draft = null, f
 }
 
 const overlayCaptureGuard = createOverlayCaptureGuard({
-  // Test a longer compositor settling interval on a software-rendered VM.
-  settleMs: process.platform === 'linux' && isWaylandSession() ? 300 : 24,
   isAlive: () => Boolean(overlay && !overlay.isDestroyed()),
   clearPointer: () => mark({ name: 'pointer', state: 'clear', preview: true }),
   hideWindow() {
