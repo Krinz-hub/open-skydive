@@ -1,0 +1,62 @@
+name: Windows 11 acceptance
+on:
+  push:
+    branches: [experiment/win11-acceptance]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24, package-manager-cache: false }
+      - run: npm ci --ignore-scripts --include=optional --os=win32 --cpu=x64 --no-audit --no-fund
+      - name: Build 0.6.6 and a 0.6.7 follow-up
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nsis
+          electron="$(node -p "require('./package.json').devDependencies.electron")"
+          zip="$RUNNER_TEMP/electron-v${electron}-win32-x64.zip"
+          curl -fLSs --retry 3 "https://github.com/electron/electron/releases/download/v${electron}/$(basename "$zip")" -o "$zip"
+          mkdir built
+          for v in 0.6.6 0.6.7; do
+            npm version "$v" --no-git-tag-version --allow-same-version
+            npm run package:installer -- win32-x64 "$zip"
+            cp "out/Open-Skydive-$v-windows-x64.exe" built/
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: win11-installers, path: built, if-no-files-found: error, compression-level: 0 }
+  win11:
+    needs: build
+    # The hosted Windows 11 image is ARM64. It runs the x64 app through emulation.
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    env: { SKYDIVE_TEST_SANDBOX: '1', SKYDIVE_SPEECH_WARMUP: '0' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24, architecture: x64, package-manager-cache: false }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: win11-installers, path: built }
+      - name: Codex sign-in component and common profiles
+        run: node tools/win11-check.mjs codex
+      - name: Upgrade 0.6.5 to 0.6.6 to 0.6.7
+        if: always()
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Valen-Team/open-skydive/releases/download/v0.6.5/Open-Skydive-0.6.5-windows-x64.exe -OutFile built/old.exe
+          node tools/win11-check.mjs upgrade built/old.exe built/Open-Skydive-0.6.6-windows-x64.exe built/Open-Skydive-0.6.7-windows-x64.exe
+      - name: Practice canvas in the installed app
+        if: always()
+        shell: pwsh
+        run: |
+          $env:SKYDIVE_TEST_EXECUTABLE = "$env:LOCALAPPDATA/Programs/Open Skydive/Open Skydive.exe"
+          npm run test:desktop; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run test:moon; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Unit tests, including install.ps1
+        if: always()
+        run: npm test
