@@ -614,7 +614,12 @@ test('platform identity resolver, Linux /proc/stat parser, local app discovery, 
 
   // Real local process start time probe on current OS process.
   const selfStart = readProcessStartTime(process.pid)
-  if (process.platform === 'darwin' || process.platform === 'linux') {
+  if (process.platform === 'win32') {
+    assert.match(selfStart, /^[1-9]\d+$/)
+    assert.equal(readProcessStartTime(process.pid), selfStart)
+    assert.equal(readProcessStartTime(0x100000000 + process.pid), null)
+    assert.equal(readProcessStartTime(0xffffffff), null)
+  } else if (process.platform === 'darwin' || process.platform === 'linux') {
     assert.ok(typeof selfStart === 'string' && selfStart.length > 0, 'expected real process start time on host OS')
   }
 

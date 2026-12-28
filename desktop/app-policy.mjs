@@ -960,6 +960,30 @@ export function parseLinuxProcStatStartTime(statContent) {
   return startTicks && /^\d+$/.test(startTicks) ? startTicks : null
 }
 
+// Cache the bindings only. PID reuse requires a fresh process handle on
+// every approval and input check, even if both happen in the same tick.
+let windowsStartTime
+function createWindowsStartTimeReader() {
+  const kernel = createRequire(import.meta.url)('koffi').load('kernel32.dll')
+  const open = kernel.func('void *OpenProcess(uint32_t, int, uint32_t)')
+  const times = kernel.func('int GetProcessTimes(void *, void *, void *, void *, void *)')
+  const close = kernel.func('int CloseHandle(void *)')
+  const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+  return pid => {
+    const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    if (!handle) return null
+    try {
+      const created = Buffer.alloc(8)
+      if (!times(handle, created, Buffer.alloc(8), Buffer.alloc(8), Buffer.alloc(8))) return null
+      // Preserve the full UTC FILETIME token used by the old PowerShell reader.
+      const value = created.readBigUInt64LE()
+      return value > 0n ? String(value) : null
+    } finally {
+      close(handle)
+    }
+  }
+}
+
 // Read current OS process start time token to detect PID reuse across platforms.
 export function readProcessStartTime(
   pid,
@@ -996,17 +1020,9 @@ export function readProcessStartTime(
   }
   if (platform === 'win32') {
     try {
-      const out = execFile(
-        win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToFileTimeUtc()`,
-        ],
-        { encoding: 'utf8', windowsHide: true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] },
-      ).trim()
-      return out && /^\d+$/.test(out) ? out : null
+      if (process.platform !== 'win32' || pid > 0xffffffff) return null
+      windowsStartTime ??= createWindowsStartTimeReader()
+      return windowsStartTime(pid)
     } catch {
       return null
     }
