@@ -924,11 +924,13 @@ function parseTriggerTail(rest) {
     }
   }
   if (paramPart) {
-    const pairRe = /([\p{L}\p{N}_\u4e00-\u9fff-]+)\s*[=＝]\s*(?:"([^"]*)"|“([^”]*)”|「([^」]*)」|'([^']*)'|(\S+))/gu
-    for (const m of paramPart.matchAll(pairRe)) {
-      const k = m[1].trim()
-      const v = m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? ''
-      if (k && !FORBIDDEN_OBJECT_KEYS.has(k)) inlineParams[k] = v
+    // Consume the entire tail. Unquoted values end at the next assignment.
+    const pairRe = /([\p{L}\p{N}_-]+)\s*[=＝]\s*(?:"([^"]*)"|“([^”]*)”|「([^」]*)」|'([^']*)'|([^"“「'\s].*?))(?=\s+[\p{L}\p{N}_-]+\s*[=＝]|$)/uy
+    while (pairRe.lastIndex < paramPart.length) {
+      const m = pairRe.exec(paramPart)
+      if (!m || FORBIDDEN_OBJECT_KEYS.has(m[1])) return null
+      inlineParams[m[1]] = m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6]
+      while (/\s/.test(paramPart[pairRe.lastIndex] || '')) pairRe.lastIndex++
     }
   }
   return { name: namePart, inlineParams }
@@ -942,13 +944,15 @@ export function parseWorkflowTrigger(text) {
   const stripped = raw
     .replace(/^(?:(?:could|can|would)\s+you\s+(?:please\s+)?|please\s+)/i, '')
     .replace(/^(?:能不能|可以|能否)?(?:请|麻烦你?)?(?:帮我)?\s*/, '')
-    .replace(/[。.!！?？]+$/, '')
     .trim()
   const zh = /^(?:运行|执行|启动)(?:工作流|流程)\s*[:：]?\s*(.+)$/.exec(stripped)
   const en = /^(?:run|execute|start)\s+workflow\s*:?\s*(.+)$/i.exec(stripped)
   const match = zh || en
   if (!match) return null
-  const { name, inlineParams } = parseTriggerTail(match[1])
+  const tail = /[=＝]/.test(match[1]) ? match[1].replace(/(["”」'])[。.!！?？]+$/, "$1") : match[1].replace(/[。.!！?？]+$/, '')
+  const parsed = parseTriggerTail(tail)
+  if (!parsed) return null
+  const { name, inlineParams } = parsed
   if (!name || name.length > MAX_WORKFLOW_NAME_LEN) return null
   return {
     name,

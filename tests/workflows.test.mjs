@@ -1665,3 +1665,12 @@ test('pending parameter replay uses the exact definition whose revision was chec
   assert.equal(starts[0].steps[0].text, 'Original Sample')
   assert.equal(reads, 2)
 })
+
+test('workflow assignments preserve spaces and punctuation without accepting partial quotes', () => {
+  assert.equal(parseWorkflowTrigger('run workflow Daily title="Hello!".').inlineParams.title, 'Hello!')
+  const command = parseWorkflowTrigger('run workflow Daily title=Green Valley note=Hello!')
+  assert.deepEqual({ ...command.inlineParams }, { title: 'Green Valley', note: 'Hello!' })
+  assert.equal(parseWorkflowTrigger('运行工作流 发日报 标题＝今天好吗？').inlineParams.标题, '今天好吗？')
+  assert.equal(parseWorkflowTrigger('run workflow Daily title="Green Valley'), null)
+  assert.equal(parseWorkflowTrigger('run workflow Daily title="Green" Valley'), null)
+})
