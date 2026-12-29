@@ -1171,3 +1171,13 @@ test('a long run of whitespace does not stall the search request parser', () => 
     parseBackgroundSearchRequest('search example.com in the background for release notes'),
   )
 })
+
+test('mixed-script verification requires both search terms', () => {
+  const url = 'https://example.org/'
+  for (const term of ['погода', 'καιρός', 'طقس']) {
+    const request = normalizeBackgroundSearchRequest({ entryUrl: url, query: 'Python ' + term })
+    const text = 'Python is a programming language used to write desktop applications.'
+    assert.equal(verifyBackgroundSnapshot({ url, text }, request).status, 'unrelated')
+    assert.equal(verifyBackgroundSnapshot({ url, text: text + ' ' + term }, request).status, 'matched')
+  }
+})

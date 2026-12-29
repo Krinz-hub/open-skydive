@@ -400,8 +400,8 @@ export function tokenizeQuery(query) {
   const normalized = String(query || '').trim().toLowerCase().normalize('NFC')
   if (!normalized) return []
   const tokens = new Set()
-  const latinMatches = normalized.match(/[\p{Script=Latin}\p{N}_][\p{Script=Latin}\p{M}\p{N}._+-]*/gu) || []
-  for (const match of latinMatches) {
+  const wordMatches = normalized.match(/[[\p{L}\p{N}_]--\p{Script=Han}][[\p{L}\p{M}\p{N}._+\-]--\p{Script=Han}]*/gv) || []
+  for (const match of wordMatches) {
     const word = match.replace(/[.-]+$/, '')
     if (word.length >= 2 && !ENGLISH_STOP_WORDS.has(word)) {
       tokens.add(word)
@@ -450,15 +450,15 @@ function splitSubstantiveBlocks(text, normalizedQuery) {
   return blocks
 }
 
-const latinWordChar = /[\p{Script=Latin}\p{M}\p{N}_]/u
+const wordChar = /[[\p{L}\p{M}\p{N}_]--\p{Script=Han}]/v
 
 function containsTerm(text, term) {
-  // Han queries use character n-grams; only the Latin/number edges need boundaries.
-  const left = latinWordChar.test(term[0] || '')
-  const right = latinWordChar.test(term.at(-1) || '')
+  // Han queries use character n-grams; other words need boundaries.
+  const left = wordChar.test(term[0] || '')
+  const right = wordChar.test(term.at(-1) || '')
   for (let i = text.indexOf(term); i >= 0; i = text.indexOf(term, i + 1)) {
-    if ((!left || !latinWordChar.test(text[i - 1] || '')) &&
-        (!right || !latinWordChar.test(text[i + term.length] || ''))) return true
+    if ((!left || !wordChar.test(text[i - 1] || '')) &&
+        (!right || !wordChar.test(text[i + term.length] || ''))) return true
   }
   return false
 }
