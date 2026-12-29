@@ -1014,7 +1014,7 @@ test('Open Skydive desktop UI exposes default-off experimental toggle, pre-appro
     // 2. Submitting while disabled fails closed with 0 HTTP requests.
     await page.locator('#prompt').fill(`后台搜索 ${origin}/search?q=alpha+sandbox alpha sandbox`)
     await page.locator('#prompt').press('Enter')
-    await page.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'error', { timeout: 5000 })
+    await page.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'error', null, { timeout: 5000 })
     assert.equal(hits.length, 0)
 
     // 3. Enable experimental background browser in settings and apply.
@@ -1027,7 +1027,7 @@ test('Open Skydive desktop UI exposes default-off experimental toggle, pre-appro
     // 4. Submit shows pre-approval card with domain/URL/query and still sends 0 requests until approved.
     await page.locator('#prompt').fill(`后台搜索 ${origin}/search?q=alpha+sandbox alpha sandbox`)
     await page.locator('#prompt').press('Enter')
-    await page.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'review', { timeout: 5000 })
+    await page.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'review', null, { timeout: 5000 })
     assert.equal(await page.locator('#backgroundApprovalCard').isVisible(), true)
     const approvalText = await page.locator('#backgroundApprovalCard').innerText()
     assert.ok(approvalText.includes(`127.0.0.1:${port}`))
@@ -1036,7 +1036,7 @@ test('Open Skydive desktop UI exposes default-off experimental toggle, pre-appro
 
     // 5. Approve -> executes isolated hidden browser -> displays verified result card & clickable source.
     await page.locator('#allow').click()
-    await page.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'done', { timeout: 30000 })
+    await page.waitForFunction(() => document.querySelector('#feedback').dataset.phase === 'done', null, { timeout: 30000 })
     assert.equal(await page.locator('#backgroundResultCard').isVisible(), true)
     assert.equal(await page.locator('#backgroundResultCard').getAttribute('data-status'), 'matched')
     assert.ok((await page.locator('#backgroundResultCard .bgSourceLink').count()) >= 1)
